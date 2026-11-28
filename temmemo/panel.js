@@ -96,12 +96,6 @@ function setPanelLayoutMode(next){
   applyPanelLayoutModeUI();
 }
 
-async function loadPanelLayoutMode(){
-  // 前回の拡張表示は引き継がず、毎回1カラムで起動する。
-  panelLayoutMode = "single";
-  try{ await chrome.storage.local.remove(PANEL_LAYOUT_KEY); }catch(_){}
-}
-
 function applyPanelLayoutModeUI(){
   const isAbcd = (panelLayoutMode === "abcd");
   try{
@@ -296,11 +290,8 @@ function collapseEditorIfEmptySoon(){
   }, 120);
 }
 
-async function restoreEditorDraft(){
+function restoreEditorDraft(draft){
   try{
-    const key = getActiveDraftKey();
-    const d = await chrome.storage.local.get(key);
-    const draft = d[key];
     if (!draftHasText(draft)) return false;
 
     const draftSelectedId = String(draft.selectedId || "");
@@ -1519,11 +1510,6 @@ function saveCodeEditorMode(){
   chrome.storage.local.set({ [CODE_MODE_KEY]: !!codeEditorMode }).catch(()=>{});
 }
 
-async function loadCodeEditorMode(){
-  const d = await chrome.storage.local.get(CODE_MODE_KEY);
-  codeEditorMode = !!d[CODE_MODE_KEY];
-}
-
 function getEditorRawTextForLineNumbers(el){
   try{
     if (!el) return "";
@@ -1856,9 +1842,7 @@ function normalizeMemo(m){
 }
 
 // --- Storage ---
-async function loadState(){
-  const d = await chrome.storage.local.get(STORE_KEY);
-  const saved = d[STORE_KEY];
+async function loadState(saved){
   if (!saved || !Array.isArray(saved.memos)) return;
 
   const memos = saved.memos.map(normalizeMemo);
@@ -1887,38 +1871,6 @@ async function loadState(){
   if (legacyCodeMemos.length || saved.selectedCodeId){
     await chrome.storage.local.set({ [STORE_KEY]: state }).catch(() => {});
   }
-}
-
-async function loadTplCache(){
-  const d = await chrome.storage.local.get(TPL_CACHE_KEY);
-  const arr = d[TPL_CACHE_KEY];
-  templates = Array.isArray(arr) ? arr.map(normalizeTemplate) : [];
-  ensureTemplateOrd(templates);
-}
-
-async function loadUserName(){
-  const d = await chrome.storage.local.get(USER_NAME_KEY);
-  userNameText = (d[USER_NAME_KEY] || "").toString();
-  if (userNameEl) userNameEl.value = userNameText;
-}
-
-async function loadNameEditMode(){
-  const d = await chrome.storage.local.get(NAME_EDIT_KEY);
-  nameEditOn = !!d[NAME_EDIT_KEY];
-}
-
-async function loadListTab(){
-  const d = await chrome.storage.local.get(LIST_TAB_KEY);
-  const v = (d[LIST_TAB_KEY] || "").toString();
-  // Codeタブは廃止。過去保存が code の場合は Note で起動。
-  listTab = (v === "code") ? "memo" : ((v === "memo" || v === "bcp") ? v : "tpl");
-}
-
-async function loadSortMode(){
-  // 並び替え切替は廃止し、最近選択した順で固定
-  sortMode = "recent";
-  if (sortEl) sortEl.value = sortMode;
-  chrome.storage.local.set({ [SORT_KEY]: sortMode }).catch(()=>{});
 }
 
 // --- Persisted handles (IndexedDB) ---
@@ -2018,9 +1970,7 @@ async function findTemplateJsonInDir(dir){
   throw new Error("フォルダ内の .json が複数あります。ファイル名を templates.json にするか、1つに絞ってください。");
 }
 
-async function loadTplMeta(){
-  const d = await chrome.storage.local.get(TPL_META_KEY);
-  const m = d[TPL_META_KEY];
+function loadTplMeta(m){
   if (m && typeof m === "object"){
     tplMeta = {
       name: String(m.name || ""),
@@ -3038,17 +2988,32 @@ function wireAutoRefreshOnShow(){
 
 // --- Init ---
 async function init(){
-  await Promise.allSettled([
-    loadState(),
-    loadTplCache(),
-    loadUserName(),
-    loadNameEditMode(),
-    loadListTab(),
-    loadTplMeta(),
-    loadSortMode(),
-    loadCodeEditorMode(),
-    loadPanelLayoutMode()
-  ]);
+  const saved = await chrome.storage.local.get([
+    STORE_KEY, TPL_CACHE_KEY, USER_NAME_KEY, NAME_EDIT_KEY, LIST_TAB_KEY,
+    TPL_META_KEY, SORT_KEY, CODE_MODE_KEY, PANEL_LAYOUT_KEY, DRAFT_KEY, CODE_DRAFT_KEY
+  ]).catch(() => ({}));
+
+  await loadState(saved[STORE_KEY]).catch(() => {});
+  const cachedTemplates = saved[TPL_CACHE_KEY];
+  if (Array.isArray(cachedTemplates)){
+    try{
+      templates = cachedTemplates.map(normalizeTemplate);
+      ensureTemplateOrd(templates);
+    }catch(_){ }
+  }
+  userNameText = String(saved[USER_NAME_KEY] || "");
+  if (userNameEl) userNameEl.value = userNameText;
+  nameEditOn = !!saved[NAME_EDIT_KEY];
+  const savedTab = String(saved[LIST_TAB_KEY] || "");
+  // Codeタブは廃止。過去保存が code の場合は Note で起動。
+  listTab = (savedTab === "code" || savedTab === "memo") ? "memo" : (savedTab === "bcp" ? "bcp" : "tpl");
+  loadTplMeta(saved[TPL_META_KEY]);
+  codeEditorMode = !!saved[CODE_MODE_KEY];
+
+  // 並び順とレイアウトの旧設定は必要な場合だけ更新する。
+  if (sortEl) sortEl.value = sortMode;
+  if (saved[SORT_KEY] !== sortMode) chrome.storage.local.set({ [SORT_KEY]: sortMode }).catch(() => {});
+  if (Object.hasOwn(saved, PANEL_LAYOUT_KEY)) chrome.storage.local.remove(PANEL_LAYOUT_KEY).catch(() => {});
 
   applyPanelLayoutModeUI();
   applyNameEditUI();
@@ -3064,433 +3029,25 @@ async function init(){
   // ★初期でタブに応じてtplModeを同期（これが無いとテンプレタブでボタンが出る）
   syncTplModeForContext();
 
-  await restoreEditorDraft();
+  restoreEditorDraft(saved[getActiveDraftKey()]);
   applyEditorReadonlyForTab();
   observeEditorLineNumbers(bodyEl, bodyLineNumbersEl);
   observeEditorLineNumbers(bodyModalEditorEl, bodyModalLineNumbersEl);
   refreshAllLineNumbers();
   scheduleEditorLayout();
-
-  await refreshTemplates({ silent:true, force:false, interactive:false }).catch(()=>{});
-  refreshAllLineNumbers();
-  scheduleEditorLayout();
   scheduleRender();
+
+  wireAutoRefreshOnShow();
+  await autoRefreshTemplatesOnShow();
+  if (listTab === "tpl" && !templates.length && (tplSyncState === 1 || tplSyncState === -2)){
+    scheduleRender();
+  }
 }
 
 document.addEventListener("DOMContentLoaded", () => {
   wireEvents();
-  wireAutoRefreshOnShow();
   init();
 });
-
-/* =========================
-   BCP UI - FULLSCREEN
-   - JMA earthquakes within 24 hours
-   - Google Trends within 1 hour
-========================= */
-(() => {
-  // v1.3.120ではGoogle Trends版を停止し、下段の気象警報版へ置き換える。
-  return;
-  const BCP_STORE = {
-    settings: "bcp_settings_v1",
-    keywords: "bcp_keywords_v1",
-    lastItems: "bcp_lastItems_v1",
-    attention: "bcp_attention_v1",
-    uiToggleAt: "bcp_uiToggleAt_v1",
-    lastError: "bcp_lastError_v1",
-  };
-
-  const DEFAULTS = {
-    trendsRssUrl: "https://trends.google.co.jp/trending/rss?geo=JP",
-    periodMinutes: 5,
-    enableNotifications: true,
-    searchMode: "news",
-  };
-
-  const $$ = (id) => document.getElementById(id);
-
-  function parseKeywords(text){
-    const values = String(text || "")
-      .split(/\r?\n/)
-      .map((value) => value.trim())
-      .filter(Boolean)
-      .filter((value) => !["地震", "震度"].includes(value));
-    return Array.from(new Set(values));
-  }
-
-  function makeSearchUrl(query, mode){
-    const q = encodeURIComponent(String(query || ""));
-    if (mode === "news") return `https://www.google.com/search?tbm=nws&hl=ja&gl=jp&q=${q}`;
-    return `https://www.google.com/search?hl=ja&gl=jp&q=${q}`;
-  }
-
-  function isBcpTab(){
-    return document.body.classList.contains("listTabBcp");
-  }
-
-  async function send(cmd, payload={}){
-    try{
-      return await chrome.runtime.sendMessage({ type: "bcp", cmd, ...payload });
-    }catch(e){
-      return { ok: false, error: String(e?.message || e) };
-    }
-  }
-
-  async function loadAll(){
-    const data = await chrome.storage.local.get([
-      BCP_STORE.settings,
-      BCP_STORE.keywords,
-      BCP_STORE.lastItems,
-      BCP_STORE.lastError,
-      BCP_STORE.uiToggleAt,
-      BCP_STORE.attention,
-    ]);
-    return {
-      settings: { ...DEFAULTS, ...(data[BCP_STORE.settings] || {}) },
-      keywords: Array.isArray(data[BCP_STORE.keywords]) ? data[BCP_STORE.keywords] : [],
-      lastItems: data[BCP_STORE.lastItems] || null,
-      lastError: data[BCP_STORE.lastError] || { at: 0, message: "" },
-      uiToggleAt: Number(data[BCP_STORE.uiToggleAt] || 0),
-      attention: data[BCP_STORE.attention] || { count: 0, lastAt: 0 },
-    };
-  }
-
-  function updateLastUpdated(lastItems){
-    const element = $$("bcpLastUpdated");
-    if (!element) return;
-    const at = Number(lastItems?.updatedAt || 0);
-    element.textContent = at ? `最終更新: ${new Date(at).toLocaleString()}` : "";
-  }
-
-  async function updateAttention(){
-    try{
-      const button = $$("btnBcp");
-      if (!button) return;
-      const data = await chrome.storage.local.get([BCP_STORE.attention]);
-      const attention = data[BCP_STORE.attention] || { count: 0 };
-      const active = (Number(attention.count) || 0) > 0;
-      button.classList.toggle("reqEmpty", active);
-      button.title = active ? "BCPアラート（未確認あり）" : "BCPアラート";
-    }catch(_){ }
-  }
-
-  let handledToggleAt = 0;
-  async function handleUiToggleAt(force=false){
-    try{
-      const data = await chrome.storage.local.get([BCP_STORE.uiToggleAt]);
-      const at = Number(data[BCP_STORE.uiToggleAt] || 0);
-      if (!at || (!force && at <= handledToggleAt)) return;
-      handledToggleAt = at;
-      $$("btnBcp")?.click();
-    }catch(_){ }
-  }
-
-  let activeBcpSource = "jma";
-  let latestTrendItems = [];
-  const seenTrendHitIds = new Set();
-  let bcpControlsHydrated = false;
-  let bcpControlsDirty = false;
-
-  function splitErrors(message){
-    const result = { jma: [], trends: [] };
-    const lines = String(message || "").split(/\n+/).map((x) => x.trim()).filter(Boolean);
-    for (const line of lines){
-      if (line.includes("気象庁") || line.includes("地震情報JSON")) result.jma.push(line);
-      else result.trends.push(line);
-    }
-    return result;
-  }
-
-  function appendErrorCards(box, messages){
-    if (!box) return;
-    const list = Array.isArray(messages)
-      ? messages
-      : String(messages || "").split(/\n+/).map((x) => x.trim()).filter(Boolean);
-    for (const message of list){
-      const card = document.createElement("div");
-      card.className = "bcpItem err";
-      const title = document.createElement("div");
-      title.className = "t";
-      title.textContent = `⚠ ${message}`;
-      card.appendChild(title);
-      box.appendChild(card);
-    }
-  }
-
-  function appendBadge(card, label){
-    const badge = document.createElement("div");
-    badge.className = "bcpBadge";
-    badge.textContent = label;
-    card.appendChild(badge);
-  }
-
-  function appendLink(card, label, url){
-    const actions = document.createElement("div");
-    actions.className = "a";
-    const link = document.createElement("span");
-    link.className = "bcpLink";
-    link.textContent = label;
-    link.addEventListener("click", () => {
-      if (url) chrome.tabs.create({ url });
-    });
-    actions.appendChild(link);
-    card.appendChild(actions);
-  }
-
-  function renderJmaCard(item){
-    const card = document.createElement("div");
-    const hit = Number(item.intensityScore || 0) >= 3;
-    card.className = `bcpItem jma${hit ? " hit" : ""}`;
-    appendBadge(card, "気象庁・地震");
-
-    const title = document.createElement("div");
-    title.className = "t";
-    title.textContent = item.epicenter || item.title || "震央地名不明";
-    card.appendChild(title);
-
-    const grid = document.createElement("div");
-    grid.className = "quakeGrid";
-    const rows = [
-      ["地震検知日時", item.eventTime || "不明"],
-      ["震央地名", item.epicenter || "不明"],
-      ["マグニチュード", item.magnitude ? `M${item.magnitude}` : "不明"],
-      ["最大震度", item.maxIntensity || "不明"],
-    ];
-    for (const [key, value] of rows){
-      const k = document.createElement("div");
-      k.className = "k";
-      k.textContent = key;
-      const v = document.createElement("div");
-      v.className = "v";
-      v.textContent = value;
-      grid.append(k, v);
-    }
-    card.appendChild(grid);
-
-    if (item.reportTime){
-      const meta = document.createElement("div");
-      meta.className = "m";
-      meta.textContent = `発表: ${item.reportTime}`;
-      card.appendChild(meta);
-    }
-    appendLink(card, "気象庁で詳細を開く", item.link);
-    return card;
-  }
-
-  function renderTrendCard(item, settings){
-    const card = document.createElement("div");
-    card.className = `bcpItem trends${item._hit ? " hit" : ""}`;
-    appendBadge(card, item.sourceType === "test" ? "テスト" : "Google Trends");
-
-    const title = document.createElement("div");
-    title.className = "t";
-    title.textContent = item.title || "(no title)";
-    card.appendChild(title);
-
-    const metadata = [];
-    if (item._hitKey) metadata.push(`HIT: ${item._hitKey}`);
-    if (item.approxTraffic) metadata.push(`推定: ${item.approxTraffic}`);
-    if (item.published) metadata.push(String(item.published));
-    if (item.topNewsTitle) metadata.push(`News: ${item.topNewsTitle}`);
-
-    const meta = document.createElement("div");
-    meta.className = "m";
-    meta.textContent = metadata.join("\n");
-    card.appendChild(meta);
-
-    const mode = $$("bcpMode")?.value || settings.searchMode;
-    appendLink(card, "Google検索を開く", makeSearchUrl(item.title, mode));
-    return card;
-  }
-
-  function currentTrendHitIds(){
-    return latestTrendItems
-      .filter((item) => item?._hit)
-      .map((item) => String(item.id || `${item.title || ""}|${item.published || ""}`))
-      .filter(Boolean);
-  }
-
-  function updateTrendTabAlert(){
-    const button = $$("bcpSubTrends");
-    if (!button) return;
-
-    const ids = currentTrendHitIds();
-    if (activeBcpSource === "trends"){
-      for (const id of ids) seenTrendHitIds.add(id);
-    }
-    const unseen = ids.filter((id) => !seenTrendHitIds.has(id));
-    const active = unseen.length > 0 && activeBcpSource !== "trends";
-    button.classList.toggle("hasHit", active);
-  }
-
-  function setBcpSource(source){
-    activeBcpSource = source === "trends" ? "trends" : "jma";
-    const isJma = activeBcpSource === "jma";
-    const jmaTab = $$("bcpSubJma");
-    const trendTab = $$("bcpSubTrends");
-    const jmaView = $$("bcpViewJma");
-    const trendView = $$("bcpViewTrends");
-
-    jmaTab?.classList.toggle("on", isJma);
-    trendTab?.classList.toggle("on", !isJma);
-    jmaTab?.setAttribute("aria-selected", String(isJma));
-    trendTab?.setAttribute("aria-selected", String(!isJma));
-    if (jmaView) jmaView.hidden = !isJma;
-    if (trendView) trendView.hidden = isJma;
-
-    updateTrendTabAlert();
-    const activeList = isJma ? $$("bcpJmaList") : $$("bcpTrendsList");
-    try{ activeList?.scrollTo({ top: 0, left: 0, behavior: "auto" }); }catch(_){ }
-  }
-
-  function appendEmpty(box, message){
-    if (!box || box.children.length) return;
-    const empty = document.createElement("div");
-    empty.className = "bcpMsg bcpEmptyMsg";
-    empty.textContent = message;
-    box.appendChild(empty);
-  }
-
-  function renderItems(items, settings, errorMessage){
-    const jmaBox = $$("bcpJmaList");
-    const trendsBox = $$("bcpTrendsList");
-    if (!jmaBox || !trendsBox) return;
-
-    // 再取得・タブ復帰でカードを描画し直しても、閲覧位置は維持する。
-    const jmaScrollTop = Number(jmaBox.scrollTop || 0);
-    const trendsScrollTop = Number(trendsBox.scrollTop || 0);
-
-    jmaBox.innerHTML = "";
-    trendsBox.innerHTML = "";
-
-    const errors = splitErrors(errorMessage);
-    appendErrorCards(jmaBox, errors.jma);
-    appendErrorCards(trendsBox, errors.trends);
-
-    const jmaItems = [];
-    const trendItems = [];
-    for (const item of items || []){
-      if (item?.sourceType === "jmaQuake") jmaItems.push(item);
-      else trendItems.push(item || {});
-    }
-    latestTrendItems = trendItems;
-
-    for (const item of jmaItems) jmaBox.appendChild(renderJmaCard(item));
-    for (const item of trendItems) trendsBox.appendChild(renderTrendCard(item, settings));
-
-    appendEmpty(jmaBox, "直近24時間の地震情報はありません。");
-    appendEmpty(trendsBox, "直近1時間の対象情報はありません。");
-    updateTrendTabAlert();
-
-    try{
-      requestAnimationFrame(() => {
-        jmaBox.scrollTop = jmaScrollTop;
-        trendsBox.scrollTop = trendsScrollTop;
-      });
-    }catch(_){
-      jmaBox.scrollTop = jmaScrollTop;
-      trendsBox.scrollTop = trendsScrollTop;
-    }
-  }
-
-  async function refreshUI(force=false, hydrateControls=false){
-    if (!force && !isBcpTab()) return;
-    if (!$$("bcpPane")) return;
-
-    const { settings, keywords, lastItems, lastError } = await loadAll();
-
-    // 初回表示・保存直後だけ設定値をフォームへ反映する。
-    // BCPから離れて戻っただけでは、入力途中の設定を上書きしない。
-    if (hydrateControls || !bcpControlsHydrated || !bcpControlsDirty){
-      if (!bcpControlsDirty || hydrateControls || !bcpControlsHydrated){
-        if ($$("bcpKeywords")) $$("bcpKeywords").value = keywords.join("\n");
-        if ($$("bcpEnable")) $$("bcpEnable").checked = !!settings.enableNotifications;
-        if ($$("bcpPeriod")) $$("bcpPeriod").value = Number(settings.periodMinutes || DEFAULTS.periodMinutes);
-        if ($$("bcpMode")) $$("bcpMode").value = settings.searchMode || "news";
-        if ($$("bcpRssUrl")) $$("bcpRssUrl").value = settings.trendsRssUrl || DEFAULTS.trendsRssUrl;
-        bcpControlsHydrated = true;
-        if (hydrateControls) bcpControlsDirty = false;
-      }
-    }
-
-    updateLastUpdated(lastItems);
-    renderItems(lastItems?.items || [], settings, lastError?.message || "");
-  }
-
-  function wire(){
-    $$("bcpSubJma")?.addEventListener("click", () => setBcpSource("jma"));
-    $$("bcpSubTrends")?.addEventListener("click", () => setBcpSource("trends"));
-
-    // BCP設定の入力途中状態も、他タブへ移動しただけでは保持する。
-    for (const id of ["bcpKeywords", "bcpEnable", "bcpPeriod", "bcpMode", "bcpRssUrl"]){
-      const el = $$(id);
-      if (!el) continue;
-      el.addEventListener("input", () => { bcpControlsDirty = true; });
-      el.addEventListener("change", () => { bcpControlsDirty = true; });
-    }
-
-    const button = $$("btnBcp");
-    if (button){
-      button.addEventListener("click", () => {
-        try{
-          if (typeof suppressCopy === "function") suppressCopy(900);
-          window.__bcpPrevTab = window.__bcpPrevTab || "tpl";
-          if (document.body.classList.contains("listTabBcp")){
-            if (typeof setListTab === "function") setListTab(window.__bcpPrevTab);
-            else $$("tabTpl")?.click();
-            return;
-          }
-          window.__bcpPrevTab = document.body.classList.contains("listTabMemo") ? "memo" : "tpl";
-          if (typeof setListTab === "function") setListTab("bcp");
-          else $$("tabTpl")?.click();
-        }catch(_){ }
-      });
-    }
-
-    $$("bcpSave")?.addEventListener("click", async () => {
-      const keywords = parseKeywords($$("bcpKeywords")?.value || "");
-      const settings = {
-        enableNotifications: !!$$("bcpEnable")?.checked,
-        periodMinutes: Math.max(1, Number($$("bcpPeriod")?.value || DEFAULTS.periodMinutes)),
-        searchMode: $$("bcpMode")?.value === "web" ? "web" : "news",
-        trendsRssUrl: String($$("bcpRssUrl")?.value || "").trim() || DEFAULTS.trendsRssUrl,
-      };
-      await send("saveAll", { settings, keywords });
-      bcpControlsDirty = false;
-      await send("refreshNow");
-      refreshUI(true, true).catch(() => {});
-    });
-
-    $$("bcpRefresh")?.addEventListener("click", async () => {
-      await send("refreshNow");
-      refreshUI(true).catch(() => {});
-    });
-
-    chrome.storage.onChanged.addListener((changes, area) => {
-      if (area !== "local") return;
-      if (changes[BCP_STORE.lastItems] || changes[BCP_STORE.settings] || changes[BCP_STORE.keywords] || changes[BCP_STORE.lastError]){
-        refreshUI(false).catch(() => {});
-      }
-      if (changes[BCP_STORE.attention]) updateAttention();
-      if (changes[BCP_STORE.uiToggleAt]) handleUiToggleAt(true);
-    });
-
-    window.addEventListener("tenmemo:listTab", (event) => {
-      if (event?.detail?.tab !== "bcp") return;
-      // 地震/Google Trendsの表示中サブタブとスクロール位置は維持する。
-      send("ackAttention").catch(() => {});
-      updateAttention();
-      refreshUI(true, !bcpControlsHydrated).catch(() => {});
-    });
-  }
-
-  document.addEventListener("DOMContentLoaded", () => {
-    wire();
-    setBcpSource("jma");
-    updateAttention();
-    handleUiToggleAt(true);
-  });
-})();
 
 /* =========================
    BCP UI - v1.3.130
@@ -3522,11 +3079,21 @@ document.addEventListener("DOMContentLoaded", () => {
   };
 
   const $$ = (id) => document.getElementById(id);
+  const weatherLists = [
+    { key: STORE.quakes, errorKey: "quake", timestampId: "bcpQuakeLastUpdated", render: renderQuakes },
+    { key: STORE.warnings, errorKey: "warning", timestampId: "bcpWarningLastUpdated", render: renderWarnings },
+    { key: STORE.cyclones, errorKey: "cyclone", timestampId: "bcpCycloneLastUpdated", render: renderCyclones },
+  ];
+  const pendingLists = new Set(weatherLists.map(({ key }) => key));
+  const settingsControls = document.querySelectorAll(
+    ".bcpControlLine input, #bcpQuakeSave, #bcpWarningSave, #bcpCycloneSave"
+  );
+  let stored = {};
+  let storageReady = false;
+  let loadingStorage = false;
+  let renderFrame = 0;
   let activeSource = "jma";
-  let controlsHydrated = false;
   let controlsDirty = false;
-  let lastWarningData = { items: [] };
-  let lastWarningError = null;
 
   function isBcpTab(){
     return document.body.classList.contains("listTabBcp");
@@ -3723,9 +3290,10 @@ document.addEventListener("DOMContentLoaded", () => {
     requestAnimationFrame(() => { box.scrollTop = scrollTop; });
   }
 
-  function renderWarnings(data, error, showAdvisory){
+  function renderWarnings(data, error){
     const box = $$("bcpWarningList");
     if (!box) return;
+    const showAdvisory = !!$$("bcpShowAdvisory")?.checked;
     const scrollTop = Number(box.scrollTop || 0);
     box.innerHTML = "";
     appendError(box, error);
@@ -3790,6 +3358,7 @@ document.addEventListener("DOMContentLoaded", () => {
     if ($$("bcpControlCyclone")) $$("bcpControlCyclone").hidden = expanded ? false : !isCyclone;
 
     if (persist){
+      stored[STORE.view] = activeSource;
       chrome.storage.local.set({ [STORE.view]: activeSource }).catch(() => {});
     }
   }
@@ -3802,57 +3371,38 @@ document.addEventListener("DOMContentLoaded", () => {
     }
   }
 
-  async function loadAndRender({ hydrate=false }={}){
-    const data = await chrome.storage.local.get(Object.values(STORE));
-    const settings = { ...DEFAULTS, ...(data[STORE.settings] || {}) };
-
-    if (hydrate || !controlsHydrated || !controlsDirty){
-      if (hydrate || !controlsHydrated || !controlsDirty){
-        if ($$("bcpQuakeEnable")) $$("bcpQuakeEnable").checked = !!settings.quakeNotifications;
-        if ($$("bcpWarningEnable")) $$("bcpWarningEnable").checked = !!settings.warningNotifications;
-        if ($$("bcpCycloneEnable")) $$("bcpCycloneEnable").checked = !!settings.cycloneNotifications;
-        if ($$("bcpShowAdvisory")) $$("bcpShowAdvisory").checked = !!settings.showAdvisory;
-        if ($$("bcpQuakePeriod")) $$("bcpQuakePeriod").value = settings.quakePeriodMinutes;
-        if ($$("bcpWarningPeriod")) $$("bcpWarningPeriod").value = settings.warningPeriodMinutes;
-        if ($$("bcpCyclonePeriod")) $$("bcpCyclonePeriod").value = settings.cyclonePeriodMinutes;
-        controlsHydrated = true;
-        if (hydrate) controlsDirty = false;
-      }
+  function applySettings(saved){
+    const settings = { ...DEFAULTS, ...saved };
+    if ($$("bcpQuakeEnable")) $$("bcpQuakeEnable").checked = !!settings.quakeNotifications;
+    if ($$("bcpWarningEnable")) $$("bcpWarningEnable").checked = !!settings.warningNotifications;
+    if ($$("bcpCycloneEnable")) $$("bcpCycloneEnable").checked = !!settings.cycloneNotifications;
+    if ($$("bcpQuakePeriod")) $$("bcpQuakePeriod").value = settings.quakePeriodMinutes;
+    if ($$("bcpWarningPeriod")) $$("bcpWarningPeriod").value = settings.warningPeriodMinutes;
+    if ($$("bcpCyclonePeriod")) $$("bcpCyclonePeriod").value = settings.cyclonePeriodMinutes;
+    const advisory = $$("bcpShowAdvisory");
+    if (advisory && advisory.checked !== !!settings.showAdvisory){
+      advisory.checked = !!settings.showAdvisory;
+      pendingLists.add(STORE.warnings);
     }
+  }
 
-    const storedView = data[STORE.view];
-    if (!controlsHydrated || ["jma", "warning", "cyclone"].includes(storedView)){
-      if (["jma", "warning", "cyclone"].includes(storedView)) activeSource = storedView;
+  function renderPendingLists(){
+    const errors = stored[STORE.errors] || {};
+    for (const { key, errorKey, timestampId, render } of weatherLists){
+      if (!pendingLists.delete(key)) continue;
+      const data = stored[key];
+      const timestamp = $$(timestampId);
+      if (timestamp) timestamp.textContent = data?.updatedAt ? `最終更新: ${formatDate(data.updatedAt)}` : "";
+      render(data, errors[errorKey]);
     }
-    setSource(activeSource, false);
+  }
 
-    const quakeData = data[STORE.quakes] || { items: [] };
-    const warningData = data[STORE.warnings] || { items: [] };
-    const cycloneData = data[STORE.cyclones] || { items: [] };
-    const errors = data[STORE.errors] || {};
-    lastWarningData = warningData;
-    lastWarningError = errors.warning || null;
-
-    if ($$("bcpQuakeLastUpdated")){
-      $$("bcpQuakeLastUpdated").textContent = quakeData.updatedAt
-        ? `最終更新: ${formatDate(quakeData.updatedAt)}`
-        : "";
-    }
-    if ($$("bcpWarningLastUpdated")){
-      $$("bcpWarningLastUpdated").textContent = warningData.updatedAt
-        ? `最終更新: ${formatDate(warningData.updatedAt)}`
-        : "";
-    }
-    if ($$("bcpCycloneLastUpdated")){
-      $$("bcpCycloneLastUpdated").textContent = cycloneData.updatedAt
-        ? `最終更新: ${formatDate(cycloneData.updatedAt)}`
-        : "";
-    }
-
-    renderQuakes(quakeData, errors.quake);
-    renderWarnings(warningData, errors.warning, !!$$("bcpShowAdvisory")?.checked);
-    renderCyclones(cycloneData, errors.cyclone);
-    updateAttention(data[STORE.attention]);
+  function scheduleWeatherRender(){
+    if (!storageReady || !pendingLists.size || renderFrame) return;
+    renderFrame = requestAnimationFrame(() => {
+      renderFrame = 0;
+      if (isBcpTab()) renderPendingLists();
+    });
   }
 
   function updateAttention(attention){
@@ -3875,16 +3425,43 @@ document.addEventListener("DOMContentLoaded", () => {
     };
     await send("saveSettings", { settings });
     controlsDirty = false;
-    await loadAndRender({ hydrate: true });
+    const data = await chrome.storage.local.get(STORE.settings).catch(() => stored);
+    applySettings(data[STORE.settings]);
+    scheduleWeatherRender();
+  }
+
+  async function refreshWeather(command){
+    await send(command);
+    if (!storageReady) await loadWeatherStorage();
   }
 
   let handledToggleAt = 0;
-  async function handleUiToggleAt(){
-    const data = await chrome.storage.local.get([STORE.uiToggleAt]);
-    const at = Number(data[STORE.uiToggleAt] || 0);
+  function handleUiToggleAt(){
+    const at = Number(stored[STORE.uiToggleAt] || 0);
     if (!at || at <= handledToggleAt) return;
     handledToggleAt = at;
     $$("btnBcp")?.click();
+  }
+
+  async function loadWeatherStorage(){
+    if (storageReady || loadingStorage) return;
+    loadingStorage = true;
+    try{
+      const snapshot = await chrome.storage.local.get(Object.values(STORE));
+      // 読み込み中に届いた変更を優先する。
+      stored = { ...snapshot, ...stored };
+      storageReady = true;
+      applySettings(stored[STORE.settings]);
+      for (const control of settingsControls) control.disabled = false;
+      setSource(stored[STORE.view] || activeSource, false);
+      updateAttention(stored[STORE.attention]);
+      renderPendingLists();
+      handleUiToggleAt();
+    }catch(_){
+      // 次回のBCP表示・手動更新で再読み込みする。
+    }finally{
+      loadingStorage = false;
+    }
   }
 
   function wire(){
@@ -3908,25 +3485,17 @@ document.addEventListener("DOMContentLoaded", () => {
     }
 
     $$("bcpShowAdvisory")?.addEventListener("change", () => {
-      renderWarnings(lastWarningData, lastWarningError, !!$$("bcpShowAdvisory")?.checked);
+      pendingLists.add(STORE.warnings);
+      scheduleWeatherRender();
     });
 
     $$("bcpQuakeSave")?.addEventListener("click", saveSettings);
     $$("bcpWarningSave")?.addEventListener("click", saveSettings);
     $$("bcpCycloneSave")?.addEventListener("click", saveSettings);
 
-    $$("bcpQuakeRefresh")?.addEventListener("click", async () => {
-      await send("refreshQuake");
-      await loadAndRender();
-    });
-    $$("bcpWarningRefresh")?.addEventListener("click", async () => {
-      await send("refreshWarning");
-      await loadAndRender();
-    });
-    $$("bcpCycloneRefresh")?.addEventListener("click", async () => {
-      await send("refreshCyclone");
-      await loadAndRender();
-    });
+    $$("bcpQuakeRefresh")?.addEventListener("click", () => refreshWeather("refreshQuake"));
+    $$("bcpWarningRefresh")?.addEventListener("click", () => refreshWeather("refreshWarning"));
+    $$("bcpCycloneRefresh")?.addEventListener("click", () => refreshWeather("refreshCyclone"));
 
     $$("btnBcp")?.addEventListener("click", () => {
       try{
@@ -3945,29 +3514,32 @@ document.addEventListener("DOMContentLoaded", () => {
 
     chrome.storage.onChanged.addListener((changes, area) => {
       if (area !== "local") return;
-      if (
-        changes[STORE.quakes] ||
-        changes[STORE.warnings] ||
-        changes[STORE.cyclones] ||
-        changes[STORE.errors]
-      ){
-        if (isBcpTab()) loadAndRender().catch(() => {});
+      const oldErrors = stored[STORE.errors];
+      for (const key of Object.values(STORE)){
+        if (changes[key]) stored[key] = changes[key].newValue;
       }
-      if (changes[STORE.settings] && !controlsDirty){
-        loadAndRender({ hydrate: true }).catch(() => {});
+      if (!storageReady) return;
+
+      const errors = stored[STORE.errors];
+      for (const { key, errorKey } of weatherLists){
+        if (changes[key] || oldErrors?.[errorKey]?.message !== errors?.[errorKey]?.message){
+          pendingLists.add(key);
+        }
       }
+      if (changes[STORE.settings] && !controlsDirty) applySettings(stored[STORE.settings]);
       if (changes[STORE.attention]){
-        updateAttention(changes[STORE.attention].newValue);
+        updateAttention(stored[STORE.attention]);
       }
-      if (changes[STORE.uiToggleAt]){
-        handleUiToggleAt().catch(() => {});
-      }
+      if (changes[STORE.uiToggleAt]) handleUiToggleAt();
+      if (isBcpTab()) scheduleWeatherRender();
     });
 
     window.addEventListener("tenmemo:listTab", (event) => {
       if (event?.detail?.tab !== "bcp") return;
       send("ackAttention").catch(() => {});
-      loadAndRender({ hydrate: !controlsHydrated }).catch(() => {});
+      setSource(stored[STORE.view] || activeSource, false);
+      scheduleWeatherRender();
+      loadWeatherStorage();
     });
 
     window.addEventListener("resize", () => {
@@ -3979,9 +3551,9 @@ document.addEventListener("DOMContentLoaded", () => {
   }
 
   document.addEventListener("DOMContentLoaded", () => {
+    for (const control of settingsControls) control.disabled = true;
     wire();
     setSource("jma", false);
-    loadAndRender({ hydrate: true }).catch(() => {});
-    handleUiToggleAt().catch(() => {});
+    loadWeatherStorage();
   });
 })();

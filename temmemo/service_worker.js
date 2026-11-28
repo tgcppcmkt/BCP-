@@ -8,6 +8,7 @@ const FETCH_TIMEOUT_MS = 5500;
 
 // tiny LRU-ish cache
 const _labelCache = new Map(); // url -> label
+const _labelRequests = new Map(); // url -> pending label
 function cacheSet(k, v){
   _labelCache.set(k, v);
   if (_labelCache.size > 240){
@@ -125,39 +126,43 @@ async function fetchHtmlSnippet(url){
       headers: { "accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8" }
     });
 
-    const reader = res.body && res.body.getReader ? res.body.getReader() : null;
-    if (!reader){
-      const txt = await res.text();
-      return txt.slice(0, MAX_BYTES);
-    }
+    if (!res.body) return "";
 
-    const chunks = [];
-    let total = 0;
-    while (true){
-      const { value, done } = await reader.read();
-      if (done) break;
-      if (value){
-        total += value.byteLength;
-        chunks.push(value);
-        if (total >= MAX_BYTES) break;
+    const reader = res.body.getReader();
+    const decoder = new TextDecoder();
+    let remaining = MAX_BYTES;
+    let html = "";
+    try{
+      while (remaining > 0){
+        const { value, done } = await reader.read();
+        if (done) break;
+        const chunk = value.subarray(0, remaining);
+        html += decoder.decode(chunk, { stream: true });
+        remaining -= chunk.byteLength;
       }
+      if (remaining === 0) reader.cancel().catch(() => {});
+      return html + decoder.decode();
+    }finally{
+      reader.releaseLock();
     }
-    try{ reader.cancel(); }catch(_){}
-
-    const buf = new Uint8Array(total);
-    let off = 0;
-    for (const c of chunks){
-      buf.set(c, off);
-      off += c.byteLength;
-      if (off >= total) break;
-    }
-    return new TextDecoder("utf-8", { fatal:false }).decode(buf);
   }finally{
     clearTimeout(tm);
   }
 }
 
-chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
+async function fetchPageLabel(url){
+  try{
+    const html = await fetchHtmlSnippet(url);
+    const { title, desc } = pickMeta(html);
+    const label = cleanLabelByHost(url, title, desc).slice(0, 120);
+    if (label) cacheSet(url, label);
+    return label;
+  }catch(_){
+    return "";
+  }
+}
+
+chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
   if (!msg || msg.type !== "fetchTitle") return;
 
   const url = safeHttpUrl(msg.url);
@@ -172,17 +177,12 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     return;
   }
 
-  (async () => {
-    try{
-      const html = await fetchHtmlSnippet(url);
-      const { title, desc } = pickMeta(html);
-      const cleaned = cleanLabelByHost(url, title, desc).slice(0, 120);
-      if (cleaned) cacheSet(url, cleaned);
-      sendResponse({ title: cleaned });
-    }catch(_){
-      sendResponse({ title: "" });
-    }
-  })();
+  let request = _labelRequests.get(url);
+  if (!request){
+    request = fetchPageLabel(url).finally(() => _labelRequests.delete(url));
+    _labelRequests.set(url, request);
+  }
+  request.then(title => sendResponse({ title }));
 
   return true; // async
 });
