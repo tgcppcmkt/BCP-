@@ -1343,6 +1343,11 @@ html:not(.layoutAbcd) body{
   overflow:hidden !important;
 }
 
+html.panelPopup:not(.layoutAbcd),
+html.panelPopup:not(.layoutAbcd) body{
+  min-height:0 !important;
+}
+
 /* 1列表示（A/Bの下にC/D） */
 html:not(.layoutAbcd) body:not(.bodyModalOpen) .wrap,
 html:not(.layoutAbcd) body:not(.editorCompact) .wrap,
@@ -1352,6 +1357,10 @@ html:not(.layoutAbcd) body.editorCompact .wrap{
   grid-template-rows:minmax(340px, 46%) minmax(0, 54%) !important;
   height:calc(100% - 94px) !important;
   overflow:hidden !important;
+}
+
+html.panelPopup:not(.layoutAbcd) body:not(.listTabBcp) .wrap{
+  grid-template-rows:minmax(0, 46%) minmax(0, 1fr) !important;
 }
 
 html:not(.layoutAbcd) body:not(.bodyModalOpen) .editor,

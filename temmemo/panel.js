@@ -87,36 +87,130 @@ let _tplRefreshP = null;
 
 
 const PANEL_LAYOUT_KEY = "panel_layout_mode"; // 旧版の保存キー（起動時に削除）
-let panelLayoutMode = "single";
-
-function setPanelLayoutMode(next){
-  // レイアウトはセッション内だけで切り替える。
-  // 拡張機能を閉じて再表示した際は、必ず1カラムから開始する。
-  panelLayoutMode = (next === "abcd") ? "abcd" : "single";
-  applyPanelLayoutModeUI();
-}
+const PANEL_POPUP_KEY = "temmemo_popup_window";
+const panelParams = new URLSearchParams(location.search);
+const isPanelPopup = panelParams.get("view") === "popup";
+let panelPopupId = null;
+let panelWindowTransition = false;
+let handingOffPanel = false;
+let returningFromPopup = false;
 
 async function loadPanelLayoutMode(){
-  // 前回の拡張表示は引き継がず、毎回1カラムで起動する。
-  panelLayoutMode = "single";
   try{ await chrome.storage.local.remove(PANEL_LAYOUT_KEY); }catch(_){}
 }
 
 function applyPanelLayoutModeUI(){
-  const isAbcd = (panelLayoutMode === "abcd");
+  const isAbcd = isPanelPopup && window.innerWidth >= 1060 && window.innerHeight >= 760;
+  document.documentElement.classList.toggle("layoutAbcd", isAbcd);
+}
+
+function panelIsSuspended(){
+  return !isPanelPopup && (handingOffPanel || panelPopupId !== null);
+}
+
+function applyPanelWindowUI(){
+  const suspended = panelIsSuspended();
+  for (const element of [editorEl, document.querySelector(".list"), document.querySelector(".modeBar"),
+    userNameEl, btnNameEdit, $("btnBcp"), bodyModalEl]){
+    if (element) element.inert = suspended;
+  }
+  if (!btnLayoutMode) return;
+  const title = isPanelPopup ? "小窓を閉じて戻る" : (suspended ? "小窓を手前に表示" : "ABCD表示を小窓で開く");
+  btnLayoutMode.title = title;
+  btnLayoutMode.setAttribute("aria-label", title);
+}
+
+async function findPanelPopup(){
+  const id = panelPopupId ?? (await chrome.storage.session.get(PANEL_POPUP_KEY))[PANEL_POPUP_KEY];
+  if (!Number.isInteger(id)) return null;
+  const popup = await chrome.windows.get(id).catch(() => null);
+  return popup?.type === "popup" ? id : null;
+}
+
+async function persistPanelView(){
+  const draft = editorDraftPayload();
+  if (listTab === "bcp") draft.listTab = bcpOriginTab;
+  const key = getActiveDraftKey();
+  const data = { [STORE_KEY]: state, [LIST_TAB_KEY]: listTab, [USER_NAME_KEY]: userNameText };
+  if (draftHasText(draft) || listTab === "bcp") data[key] = draft;
+  else await chrome.storage.local.remove(key);
+  await chrome.storage.local.set(data);
+}
+
+function returnFromPanelPopup(){
+  // 古い画面の保存を抑えたまま、最新のメモを再読み込みする。
+  sessionStorage.setItem(PANEL_POPUP_KEY, "return");
+  location.reload();
+}
+
+async function togglePanelWindow(){
+  if (panelWindowTransition) return;
+  panelWindowTransition = true;
   try{
-    document.documentElement.classList.toggle("layoutAbcd", isAbcd);
-  }catch(_){}
-  if (btnLayoutMode){
-    // 表示崩れ防止のため、ボタン表示は常に固定
-    btnLayoutMode.textContent = "⇔";
-    btnLayoutMode.title = isAbcd ? "1列表示へ切替" : "ABCD表示へ切替";
-    btnLayoutMode.setAttribute("aria-label", btnLayoutMode.title);
+    if (isPanelPopup){
+      const current = await chrome.windows.getCurrent();
+      if (current.type !== "popup") return;
+      await persistPanelView();
+      await chrome.windows.remove(current.id);
+      return;
+    }
+
+    await navigator.locks.request(PANEL_POPUP_KEY, async () => {
+      const existing = await findPanelPopup();
+      if (panelPopupId !== null && existing === null){
+        returnFromPanelPopup();
+        return;
+      }
+      panelPopupId = existing;
+      if (panelPopupId !== null){
+        await chrome.windows.update(panelPopupId, { focused: true });
+        return;
+      }
+
+      handingOffPanel = true;
+      applyPanelWindowUI();
+      await persistPanelView();
+      const url = new URL(chrome.runtime.getURL("panel.html"));
+      url.searchParams.set("view", "popup");
+      const popup = await chrome.windows.create({ url: url.href, type: "popup", width: 540, height: 860, focused: true });
+      panelPopupId = popup.id;
+      await chrome.storage.session.set({ [PANEL_POPUP_KEY]: panelPopupId });
+    });
+  }catch(_){
+    if (handingOffPanel && panelPopupId === null){
+      scheduleSaveState();
+      scheduleSaveUserName();
+      scheduleSaveListTab();
+      scheduleSaveEditorDraft();
+    }
+    toast("小窓の切り替えに失敗しました");
+  }finally{
+    handingOffPanel = false;
+    panelWindowTransition = false;
+    applyPanelWindowUI();
   }
 }
 
-function togglePanelLayoutMode(){
-  setPanelLayoutMode(panelLayoutMode === "abcd" ? "single" : "abcd");
+async function wirePanelWindow(){
+  if (isPanelPopup){
+    document.documentElement.classList.add("panelPopup");
+    window.addEventListener("resize", applyPanelLayoutModeUI);
+  }else{
+    returningFromPopup = sessionStorage.getItem(PANEL_POPUP_KEY) === "return";
+    sessionStorage.removeItem(PANEL_POPUP_KEY);
+    chrome.windows.onRemoved.addListener((id) => {
+      if (id === panelPopupId) returnFromPanelPopup();
+    });
+    chrome.storage.onChanged.addListener((changes, area) => {
+      const id = changes[PANEL_POPUP_KEY]?.newValue;
+      if (area !== "session" || !Number.isInteger(id)) return;
+      panelPopupId = id;
+      applyPanelWindowUI();
+    });
+    const existing = await findPanelPopup().catch(() => null);
+    if (existing !== null) panelPopupId = existing;
+  }
+  applyPanelWindowUI();
 }
 
 // --- Utils ---
@@ -182,9 +276,11 @@ function scheduleRender(){
   });
 }
 
-const scheduleSaveState = debounce(() => {
-  chrome.storage.local.set({ [STORE_KEY]: state }).catch(() => {});
-}, 200);
+function saveStateNow(){
+  if (!panelIsSuspended()) chrome.storage.local.set({ [STORE_KEY]: state }).catch(() => {});
+}
+
+const scheduleSaveState = isPanelPopup ? saveStateNow : debounce(saveStateNow, 200);
 
 function isCodeTab(){
   return listTab === "code";
@@ -230,10 +326,12 @@ function draftHasText(draft){
 }
 
 function saveEditorDraftNow(){
+  if (panelIsSuspended()) return;
   try{
     const draft = editorDraftPayload();
+    if (isPanelPopup && listTab === "bcp") draft.listTab = bcpOriginTab;
     const key = getActiveDraftKey();
-    if (draftHasText(draft)){
+    if (draftHasText(draft) || (isPanelPopup && listTab === "bcp")){
       chrome.storage.local.set({ [key]: draft }).catch(() => {});
     }else{
       chrome.storage.local.remove(key).catch(() => {});
@@ -241,7 +339,7 @@ function saveEditorDraftNow(){
   }catch(_){/* noop */}
 }
 
-const scheduleSaveEditorDraft = debounce(saveEditorDraftNow, 250);
+const scheduleSaveEditorDraft = isPanelPopup ? saveEditorDraftNow : debounce(saveEditorDraftNow, 250);
 
 function clearEditorDraft(){
   try{ chrome.storage.local.remove(getActiveDraftKey()).catch(() => {}); }catch(_){/* noop */}
@@ -301,6 +399,10 @@ async function restoreEditorDraft(){
     const key = getActiveDraftKey();
     const d = await chrome.storage.local.get(key);
     const draft = d[key];
+    if ((isPanelPopup || returningFromPopup) && listTab === "bcp"){
+      bcpOriginTab = draft?.listTab === "memo" ? "memo" : "tpl";
+      window.__bcpPrevTab = bcpOriginTab;
+    }
     if (!draftHasText(draft)) return false;
 
     const draftSelectedId = String(draft.selectedId || "");
@@ -330,16 +432,20 @@ async function restoreEditorDraft(){
 }
 
 function saveTplCache(){
-  chrome.storage.local.set({ [TPL_CACHE_KEY]: templates }).catch(() => {});
+  if (!panelIsSuspended()) chrome.storage.local.set({ [TPL_CACHE_KEY]: templates }).catch(() => {});
 }
 
-const scheduleSaveUserName = debounce(() => {
-  chrome.storage.local.set({ [USER_NAME_KEY]: userNameText }).catch(() => {});
-}, 250);
+function saveUserNameNow(){
+  if (!panelIsSuspended()) chrome.storage.local.set({ [USER_NAME_KEY]: userNameText }).catch(() => {});
+}
 
-const scheduleSaveListTab = debounce(() => {
-  chrome.storage.local.set({ [LIST_TAB_KEY]: listTab }).catch(()=>{});
-}, 200);
+const scheduleSaveUserName = isPanelPopup ? saveUserNameNow : debounce(saveUserNameNow, 250);
+
+function saveListTabNow(){
+  if (!panelIsSuspended()) chrome.storage.local.set({ [LIST_TAB_KEY]: listTab }).catch(() => {});
+}
+
+const scheduleSaveListTab = isPanelPopup ? saveListTabNow : debounce(saveListTabNow, 200);
 
 const scheduleSaveSort = debounce(() => {
   chrome.storage.local.set({ [SORT_KEY]: sortMode }).catch(()=>{});
@@ -1782,7 +1888,7 @@ function setListTab(next){
   applyCodeEditorModeUI();
 
   // BCP遷移時は背面の一覧を再描画しないことで、表示位置もそのまま保持する。
-  if (!involvesBcp) scheduleRender();
+  if (!involvesBcp || ((isPanelPopup || returningFromPopup) && prev === "bcp" && !listEl.childElementCount)) scheduleRender();
 }
 
 
@@ -1884,7 +1990,7 @@ async function loadState(){
     selectedCodeId: null
   };
 
-  if (legacyCodeMemos.length || saved.selectedCodeId){
+  if (!panelIsSuspended() && (legacyCodeMemos.length || saved.selectedCodeId)){
     await chrome.storage.local.set({ [STORE_KEY]: state }).catch(() => {});
   }
 }
@@ -2036,7 +2142,7 @@ async function setTplMeta(meta){
     lastModified: Number(meta?.lastModified || 0) || 0,
     size: Number(meta?.size || 0) || 0
   };
-  chrome.storage.local.set({ [TPL_META_KEY]: tplMeta }).catch(()=>{});
+  if (!panelIsSuspended()) chrome.storage.local.set({ [TPL_META_KEY]: tplMeta }).catch(() => {});
 }
 
 function saveNameEditMode(v){
@@ -2484,6 +2590,7 @@ async function readTemplatesFromFile(file){
 }
 
 async function refreshTemplates(opts={}){
+  if (panelIsSuspended()) return false;
   if (_tplRefreshP) return _tplRefreshP;
 
   _tplRefreshP = (async () => {
@@ -2692,7 +2799,7 @@ function wireEvents(){
   btnAdd.addEventListener("click", upsertMemo);
   btnDelete.addEventListener("click", deleteSelected);
   btnClear.addEventListener("click", clearUI);
-  if (btnLayoutMode) btnLayoutMode.addEventListener("click", togglePanelLayoutMode);
+  if (btnLayoutMode) btnLayoutMode.addEventListener("click", togglePanelWindow);
 
   if (editorEl){
     editorEl.addEventListener("focusin", openEditorForInput);
@@ -3065,6 +3172,7 @@ async function init(){
   syncTplModeForContext();
 
   await restoreEditorDraft();
+  if (btnLayoutMode) btnLayoutMode.disabled = false;
   applyEditorReadonlyForTab();
   observeEditorLineNumbers(bodyEl, bodyLineNumbersEl);
   observeEditorLineNumbers(bodyModalEditorEl, bodyModalLineNumbersEl);
@@ -3077,7 +3185,9 @@ async function init(){
   scheduleRender();
 }
 
-document.addEventListener("DOMContentLoaded", () => {
+document.addEventListener("DOMContentLoaded", async () => {
+  if (btnLayoutMode) btnLayoutMode.disabled = true;
+  await wirePanelWindow();
   wireEvents();
   wireAutoRefreshOnShow();
   init();
@@ -3879,12 +3989,12 @@ document.addEventListener("DOMContentLoaded", () => {
   }
 
   let handledToggleAt = 0;
-  async function handleUiToggleAt(){
+  async function handleUiToggleAt(initial=false){
     const data = await chrome.storage.local.get([STORE.uiToggleAt]);
     const at = Number(data[STORE.uiToggleAt] || 0);
     if (!at || at <= handledToggleAt) return;
     handledToggleAt = at;
-    $$("btnBcp")?.click();
+    if (!panelIsSuspended() && !(initial && (isPanelPopup || returningFromPopup))) $$("btnBcp")?.click();
   }
 
   function wire(){
@@ -3982,6 +4092,6 @@ document.addEventListener("DOMContentLoaded", () => {
     wire();
     setSource("jma", false);
     loadAndRender({ hydrate: true }).catch(() => {});
-    handleUiToggleAt().catch(() => {});
+    handleUiToggleAt(true).catch(() => {});
   });
 })();
