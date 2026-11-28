@@ -8,6 +8,7 @@
 (() => {
   const SETTINGS_KEY = "bcp2_settings";
   const WARNING_SORT_KEY = "bcp_warning_sort_v1";
+  const warningCollator = new Intl.Collator("ja");
 
   const DEFAULT_SETTINGS = {
     quakePeriodMinutes: 5,
@@ -234,12 +235,10 @@
   }
 
   function compareWarnings(a, b){
-    const levelDiff = warningLevel(b) - warningLevel(a);
-    const timeDiff = warningTime(b) - warningTime(a);
-    if (warningSortMode === "newest"){
-      return timeDiff || levelDiff || warningLabel(a).localeCompare(warningLabel(b), "ja");
-    }
-    return levelDiff || timeDiff || warningLabel(a).localeCompare(warningLabel(b), "ja");
+    const levelDiff = b.level - a.level;
+    const timeDiff = b.time - a.time;
+    const diff = warningSortMode === "newest" ? timeDiff || levelDiff : levelDiff || timeDiff;
+    return diff || warningCollator.compare(a.label, b.label);
   }
 
   function applyWarningSort(){
@@ -250,17 +249,24 @@
       .filter((node) => node instanceof HTMLElement && node.matches(".bcpItem.weather"));
     if (cards.length < 2) return;
 
-    const sorted = cards.slice().sort(compareWarnings);
-    const unchanged = cards.every((card, index) => card === sorted[index]);
+    const sorted = cards.map((card) => ({
+      card,
+      level: warningLevel(card),
+      time: warningTime(card),
+      label: warningLabel(card),
+    })).sort(compareWarnings);
+    const unchanged = cards.every((card, index) => card === sorted[index].card);
     if (unchanged) return;
 
     const empty = Array.from(box.children).find((node) =>
       node instanceof HTMLElement && node.classList.contains("bcpEmptyMsg")
     ) || null;
 
-    for (const card of sorted){
+    for (const { card } of sorted){
       box.insertBefore(card, empty);
     }
+    // 並べ替え自身によるリストの変更で再実行しない。
+    warningObserver?.takeRecords();
   }
 
   function scheduleWarningSort(){
