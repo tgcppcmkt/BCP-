@@ -817,7 +817,7 @@ body.listTabTpl .ioBtns{
   border:none !important;
   border-radius:0 !important;
   padding:14px 16px !important;
-  background:var(--bg2) !important;
+  background:var(--bg2);
   overflow:auto !important;
 }
 
