@@ -2834,6 +2834,12 @@ function wireEvents(){
       scheduleLineNumberRefresh(bodyModalEditorEl, bodyModalLineNumbersEl);
     }, 0));
     bodyModalEditorEl.addEventListener("paste", handleBodyPaste);
+    bodyModalEditorEl.addEventListener("dblclick", (e) => {
+      e.preventDefault();
+      cancelOpenUrl();
+      clearSelection();
+      copyText(getBodyText(), bodyModalEditorEl);
+    });
     bodyModalEditorEl.addEventListener("click", (e) => {
       const a = e.target.closest("a.rtLink, a[data-url]");
       if (!a) return;
