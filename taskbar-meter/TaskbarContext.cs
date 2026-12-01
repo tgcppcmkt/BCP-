@@ -62,7 +62,7 @@ internal sealed class TaskbarContext : ApplicationContext
     private async Task ReadSensors(CancellationToken cancellationToken)
     {
         using var reader = new SensorReader();
-        using var interval = new PeriodicTimer(TimeSpan.FromSeconds(2));
+        using var interval = new PeriodicTimer(TimeSpan.FromSeconds(1));
         try
         {
             while (!cancellationToken.IsCancellationRequested)
