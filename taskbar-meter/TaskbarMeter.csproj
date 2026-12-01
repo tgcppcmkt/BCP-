@@ -6,7 +6,8 @@
     <EnableWindowsTargeting>true</EnableWindowsTargeting>
     <ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode>
     <ApplicationIcon>TaskbarMeter.ico</ApplicationIcon>
-    <AssemblyTitle>CPU・GPU メーター</AssemblyTitle>
+    <AssemblyTitle>温度見守りくん</AssemblyTitle>
+    <Product>温度見守りくん</Product>
     <Description>CPU・GPUの使用率と温度をWindowsの通知領域に表示します。</Description>
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>

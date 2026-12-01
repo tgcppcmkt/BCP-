@@ -48,6 +48,6 @@ internal static class Program
     }
 
     private static void ShowAlreadyRunning() =>
-        MessageBox.Show("CPU・GPU メーターは通知領域で実行中です。", TaskbarContext.Title,
+        MessageBox.Show($"{TaskbarContext.Title}は通知領域で実行中です。", TaskbarContext.Title,
             MessageBoxButtons.OK, MessageBoxIcon.Information);
 }

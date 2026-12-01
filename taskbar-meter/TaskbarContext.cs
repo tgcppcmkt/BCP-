@@ -6,7 +6,7 @@ namespace TaskbarMeter;
 
 internal sealed class TaskbarContext : ApplicationContext
 {
-    internal const string Title = "CPU・GPU メーター";
+    internal const string Title = "温度見守りくん";
 
     private readonly ContextMenuStrip menu = new() { ShowImageMargin = false };
     private readonly ToolStripMenuItem gpuSelector = new("表示するGPU") { Visible = false };
@@ -143,7 +143,7 @@ internal sealed class TaskbarContext : ApplicationContext
         string cpuTemp = Format(Round(cpu.Temperature), "°C");
         string gpuTemp = Format(Round(gpu?.Temperature), "°C");
         string source = cpuSource is null ? "" : $"（{cpuSource}）";
-        tray.Text = $"CPU  {cpuLoad}  {cpuTemp}{source}\nGPU  {gpuLoad}  {gpuTemp}";
+        tray.Text = $"{Title}\nCPU  {cpuLoad}  {cpuTemp}{source}\nGPU  {gpuLoad}  {gpuTemp}";
         window.SetReadings(cpuLoad, cpuTemp, gpuLoad, gpuTemp, cpuHint, cpuSource);
     }
 

@@ -9,11 +9,11 @@ namespace TaskbarMeter;
 internal static class TrayArtwork
 {
     private const int GridSize = 16;
-    private const int BarLeft = 6;
+    private const int BarLeft = 7;
     private const int BarWidth = 8;
 
-    private static readonly string[] CpuLabel = ["0111", "1000", "1000", "1000", "0111"];
-    private static readonly string[] GpuLabel = ["0111", "1000", "1011", "1001", "0111"];
+    private static readonly string[] CpuLabel = ["01111", "11000", "11000", "11000", "11000", "01111"];
+    private static readonly string[] GpuLabel = ["01111", "11000", "11000", "11011", "11001", "01111"];
 
     public static Icon Create(int? cpuLoad, int? gpuLoad)
     {
@@ -24,14 +24,14 @@ internal static class TrayArtwork
             using var background = new SolidBrush(Color.FromArgb(24, 29, 38));
             using var cpu = new SolidBrush(Color.FromArgb(118, 226, 255));
             using var gpu = new SolidBrush(Color.FromArgb(213, 245, 146));
-            using var track = new SolidBrush(Color.FromArgb(76, 89, 106));
+            using var track = new SolidBrush(Color.FromArgb(96, 112, 134));
             using var unavailable = new SolidBrush(Color.FromArgb(181, 190, 204));
 
             Fill(graphics, background, size, 2, 0, 12, 16);
             Fill(graphics, background, size, 1, 1, 14, 14);
             Fill(graphics, background, size, 0, 2, 16, 12);
 
-            DrawMeter(graphics, size, CpuLabel, 2, cpuLoad, cpu, track, unavailable);
+            DrawMeter(graphics, size, CpuLabel, 1, cpuLoad, cpu, track, unavailable);
             DrawMeter(graphics, size, GpuLabel, 9, gpuLoad, gpu, track, unavailable);
         }
 
@@ -61,14 +61,14 @@ internal static class TrayArtwork
 
         if (load is not int value)
         {
-            Fill(graphics, unavailable, size, BarLeft + 2, top + 2, 4, 1);
+            Fill(graphics, unavailable, size, BarLeft + 2, top + 2, 4, 2);
             return;
         }
 
-        Fill(graphics, track, size, BarLeft, top + 1, BarWidth, 3);
+        Fill(graphics, track, size, BarLeft, top + 1, BarWidth, 4);
         int percent = Math.Clamp(value, 0, 100);
         if (percent > 0)
-            Fill(graphics, accent, size, BarLeft, top + 1, 1 + percent * (BarWidth - 1) / 100, 3);
+            Fill(graphics, accent, size, BarLeft, top + 1, 1 + percent * (BarWidth - 1) / 100, 4);
     }
 
     private static void Fill(Graphics graphics, Brush brush, int size, int x, int y, int width, int height)
