@@ -1,18 +1,20 @@
+using System.ComponentModel;
+using System.Diagnostics;
+using System.Security.Principal;
+
 namespace TaskbarMeter;
 
 internal sealed class TaskbarContext : ApplicationContext
 {
     internal const string Title = "CPU・GPU メーター";
 
-    private static readonly string[] MetricNames = ["CPU 使用率", "CPU 温度", "GPU 使用率", "GPU 温度"];
-
     private readonly ContextMenuStrip menu = new() { ShowImageMargin = false };
-    private readonly ToolStripMenuItem[] metricItems = new ToolStripMenuItem[MetricNames.Length];
     private readonly ToolStripMenuItem gpuSelector = new("表示するGPU") { Visible = false };
     private readonly ToolStripMenuItem gpuName = new() { Enabled = false, Visible = false };
-    private readonly NotifyIcon[] icons = new NotifyIcon[MetricNames.Length];
-    private readonly Icon?[] artwork = new Icon?[MetricNames.Length];
-    private readonly int?[] shownValues = new int?[MetricNames.Length];
+    private readonly NotifyIcon tray = new();
+    private readonly MeterWindow window = new();
+    private Icon? artwork;
+    private (int? Cpu, int? Gpu) shownLoads;
     private readonly CancellationTokenSource shutdown = new();
     private readonly System.Windows.Forms.Timer refresh = new() { Interval = 500 };
     private readonly Task sensorWorker;
@@ -26,19 +28,26 @@ internal sealed class TaskbarContext : ApplicationContext
 
     public TaskbarContext()
     {
-        for (int metric = 0; metric < MetricNames.Length; metric++)
-        {
-            metricItems[metric] = new ToolStripMenuItem { Enabled = false };
-            menu.Items.Add(metricItems[metric]);
-            icons[metric] = new NotifyIcon { ContextMenuStrip = menu };
-            SetMetric(metric, null);
-            icons[metric].Visible = true;
-        }
-
+        var toggle = new ToolStripMenuItem("メーターを表示");
+        toggle.Click += (_, _) => ToggleWindow();
+        menu.Opening += (_, _) => toggle.Text = window.Visible ? "メーターを隠す" : "メーターを表示";
         var quit = new ToolStripMenuItem("終了");
         quit.Click += Exit;
         menu.AccessibleName = Title;
-        menu.Items.AddRange([new ToolStripSeparator(), gpuName, gpuSelector, quit]);
+        menu.Items.AddRange([toggle, gpuName, gpuSelector, new ToolStripSeparator()]);
+        using var identity = WindowsIdentity.GetCurrent();
+        if (!new WindowsPrincipal(identity).IsInRole(WindowsBuiltInRole.Administrator))
+            menu.Items.Add("管理者として再起動", null, RestartElevated);
+        menu.Items.Add(quit);
+
+        tray.ContextMenuStrip = menu;
+        tray.MouseClick += (_, e) =>
+        {
+            if (e.Button == MouseButtons.Left)
+                ToggleWindow();
+        };
+        UpdateDisplay(new Reading(null, null), null, null, null);
+        tray.Visible = true;
 
         refresh.Tick += (_, _) =>
         {
@@ -75,10 +84,7 @@ internal sealed class TaskbarContext : ApplicationContext
             ?? snapshot.Gpus.FirstOrDefault(item => item.IsDiscrete)
             ?? snapshot.Gpus.FirstOrDefault();
 
-        SetMetric(0, Round(snapshot.Cpu.Load));
-        SetMetric(1, Round(snapshot.Cpu.Temperature));
-        SetMetric(2, Round(gpu?.Values.Load));
-        SetMetric(3, Round(gpu?.Values.Temperature));
+        UpdateDisplay(snapshot.Cpu, gpu?.Values, snapshot.CpuTemperatureHint, snapshot.CpuTemperatureSource);
 
         gpuName.Visible = gpu is not null;
         if (gpu is not null)
@@ -120,30 +126,64 @@ internal sealed class TaskbarContext : ApplicationContext
         gpuSelector.DropDownItems.Add(option);
     }
 
-    private void SetMetric(int metric, int? value)
+    private void UpdateDisplay(Reading cpu, Reading? gpu, string? cpuHint, string? cpuSource)
     {
-        if (artwork[metric] is not null && shownValues[metric] == value)
-            return;
+        var loads = (Cpu: Round(cpu.Load), Gpu: Round(gpu?.Load));
+        if (artwork is null || shownLoads != loads)
+        {
+            Icon next = TrayArtwork.Create(loads.Cpu, loads.Gpu);
+            tray.Icon = next;
+            artwork?.Dispose();
+            artwork = next;
+            shownLoads = loads;
+        }
 
-        Icon icon = TrayArtwork.Create(metric, value);
-        string label = MetricNames[metric];
-        string display = value.HasValue ? $"{value.Value} {(metric % 2 == 0 ? "%" : "°C")}" : "—";
+        string cpuLoad = Format(loads.Cpu, "%");
+        string gpuLoad = Format(loads.Gpu, "%");
+        string cpuTemp = Format(Round(cpu.Temperature), "°C");
+        string gpuTemp = Format(Round(gpu?.Temperature), "°C");
+        string source = cpuSource is null ? "" : $"（{cpuSource}）";
+        tray.Text = $"CPU  {cpuLoad}  {cpuTemp}{source}\nGPU  {gpuLoad}  {gpuTemp}";
+        window.SetReadings(cpuLoad, cpuTemp, gpuLoad, gpuTemp, cpuHint, cpuSource);
+    }
 
-        icons[metric].Icon = icon;
-        icons[metric].Text = $"{label}  {display}";
-        metricItems[metric].Text = $"{label}  {display}";
-        if (!value.HasValue)
-            metricItems[metric].ToolTipText = "取得できるデータがありません";
+    private static string Format(int? value, string unit) => value.HasValue ? $"{value} {unit}" : "—";
+
+    private void ToggleWindow()
+    {
+        if (window.Visible)
+            window.Hide();
         else
-            metricItems[metric].ToolTipText = string.Empty;
-        artwork[metric]?.Dispose();
-        artwork[metric] = icon;
-        shownValues[metric] = value;
+            window.ShowNear(Cursor.Position);
     }
 
     private static int? Round(float? value) => value.HasValue
         ? (int)MathF.Round(value.Value, MidpointRounding.AwayFromZero)
         : null;
+
+    private void RestartElevated(object? sender, EventArgs args)
+    {
+        if (exiting || Environment.ProcessPath is not string executable)
+            return;
+        try
+        {
+            using var elevated = Process.Start(new ProcessStartInfo(executable, Program.RestartArgument)
+            {
+                Verb = "runas",
+                UseShellExecute = true
+            });
+            if (elevated is not null)
+                Exit(sender, args);
+        }
+        catch (Win32Exception ex) when (ex.NativeErrorCode == 1223)
+        {
+            // The user cancelled the Windows elevation prompt.
+        }
+        catch (Win32Exception ex)
+        {
+            MessageBox.Show(ex.Message, "管理者として再起動", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+        }
+    }
 
     private async void Exit(object? sender, EventArgs args)
     {
@@ -152,8 +192,8 @@ internal sealed class TaskbarContext : ApplicationContext
 
         exiting = true;
         refresh.Stop();
-        foreach (NotifyIcon icon in icons)
-            icon.Visible = false;
+        tray.Visible = false;
+        window.Hide();
 
         shutdown.Cancel();
         await Task.WhenAny(sensorWorker, Task.Delay(TimeSpan.FromSeconds(3)));
@@ -167,10 +207,9 @@ internal sealed class TaskbarContext : ApplicationContext
             disposed = true;
             shutdown.Cancel();
             refresh.Dispose();
-            foreach (NotifyIcon icon in icons)
-                icon.Dispose();
-            foreach (Icon? icon in artwork)
-                icon?.Dispose();
+            tray.Dispose();
+            artwork?.Dispose();
+            window.Dispose();
             menu.Dispose();
             if (sensorWorker.IsCompleted)
                 shutdown.Dispose();

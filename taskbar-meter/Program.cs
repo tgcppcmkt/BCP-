@@ -2,19 +2,52 @@ namespace TaskbarMeter;
 
 internal static class Program
 {
+    internal const string RestartArgument = "--wait-for-previous-instance";
+
     [STAThread]
-    private static void Main()
+    private static void Main(string[] args)
     {
-        using var instance = new Mutex(true, @"Local\TaskbarMeter.Windows", out bool isNew);
-        if (!isNew)
+        ApplicationConfiguration.Initialize();
+        Mutex instance;
+        try
         {
-            MessageBox.Show("CPU・GPU メーターは通知領域で実行中です。", TaskbarContext.Title,
-                MessageBoxButtons.OK, MessageBoxIcon.Information);
+            instance = new Mutex(false, @"Local\TaskbarMeter.Windows");
+        }
+        catch (UnauthorizedAccessException)
+        {
+            ShowAlreadyRunning();
             return;
         }
+        using (instance)
+        {
+            bool acquired;
+            try
+            {
+                acquired = instance.WaitOne(args.Contains(RestartArgument) ? 15000 : 0);
+            }
+            catch (AbandonedMutexException)
+            {
+                acquired = true;
+            }
 
-        ApplicationConfiguration.Initialize();
-        using var taskbar = new TaskbarContext();
-        Application.Run(taskbar);
+            if (!acquired)
+            {
+                ShowAlreadyRunning();
+                return;
+            }
+            try
+            {
+                using var taskbar = new TaskbarContext();
+                Application.Run(taskbar);
+            }
+            finally
+            {
+                instance.ReleaseMutex();
+            }
+        }
     }
+
+    private static void ShowAlreadyRunning() =>
+        MessageBox.Show("CPU・GPU メーターは通知領域で実行中です。", TaskbarContext.Title,
+            MessageBoxButtons.OK, MessageBoxIcon.Information);
 }
