@@ -5,6 +5,7 @@ using System.Drawing.Imaging;
 using System.Runtime.InteropServices;
 using System.Security;
 using System.Windows.Forms;
+using Windows.UI.ViewManagement;
 
 namespace TaskbarMeter;
 
@@ -16,6 +17,7 @@ internal static class TrayArtwork
 
     private static readonly string[] CpuLabel = ["01111", "11000", "11000", "11000", "11000", "01111"];
     private static readonly string[] GpuLabel = ["01111", "11000", "11000", "11011", "11001", "01111"];
+    private static UISettings? uiSettings;
 
     public static bool UsesLightTheme()
     {
@@ -34,16 +36,38 @@ internal static class TrayArtwork
         }
     }
 
-    public static Icon Create(int? cpuLoad, int? gpuLoad, bool lightTheme)
+    public static Color GetAccentColor()
+    {
+        if (SystemInformation.HighContrast)
+            return Color.Empty;
+
+        try
+        {
+            Windows.UI.Color accent = (uiSettings ??= new UISettings()).GetColorValue(UIColorType.Accent);
+            return Color.FromArgb(accent.R, accent.G, accent.B);
+        }
+        catch (Exception ex) when (ex is COMException or UnauthorizedAccessException)
+        {
+            return Color.Empty;
+        }
+    }
+
+    public static Icon Create(int? cpuLoad, int? gpuLoad, bool lightTheme, Color accent)
     {
         int size = Math.Max(GridSize, SystemInformation.SmallIconSize.Width);
         using var bitmap = new Bitmap(size, size, PixelFormat.Format32bppArgb);
         using (var graphics = Graphics.FromImage(bitmap))
         {
             using var background = new SolidBrush(lightTheme ? Color.FromArgb(245, 247, 250) : Color.FromArgb(24, 29, 38));
-            using var cpu = new SolidBrush(lightTheme ? Color.FromArgb(0, 65, 102) : Color.FromArgb(118, 226, 255));
-            using var gpu = new SolidBrush(lightTheme ? Color.FromArgb(40, 73, 25) : Color.FromArgb(213, 245, 146));
-            using var track = new SolidBrush(lightTheme ? Color.FromArgb(128, 142, 162) : Color.FromArgb(96, 112, 134));
+            Color trackColor = lightTheme ? Color.FromArgb(128, 142, 162) : Color.FromArgb(96, 112, 134);
+            Color readableAccent = accent.IsEmpty ? Color.Empty : AdjustAccent(accent, trackColor, lightTheme);
+            using var cpu = new SolidBrush(readableAccent.IsEmpty
+                ? (lightTheme ? Color.FromArgb(0, 65, 102) : Color.FromArgb(118, 226, 255))
+                : readableAccent);
+            using var gpu = new SolidBrush(readableAccent.IsEmpty
+                ? (lightTheme ? Color.FromArgb(40, 73, 25) : Color.FromArgb(213, 245, 146))
+                : readableAccent);
+            using var track = new SolidBrush(trackColor);
             using var unavailable = new SolidBrush(lightTheme ? Color.FromArgb(78, 90, 107) : Color.FromArgb(181, 190, 204));
 
             Fill(graphics, background, size, 2, 0, 12, 16);
@@ -64,6 +88,50 @@ internal static class TrayArtwork
         {
             DestroyIcon(handle);
         }
+    }
+
+    private static Color AdjustAccent(Color accent, Color track, bool lightTheme)
+    {
+        const double MinimumContrast = 3;
+        double trackLuminance = RelativeLuminance(track) + 0.05;
+        double limit = lightTheme ? trackLuminance / MinimumContrast : trackLuminance * MinimumContrast;
+        bool IsReadable(Color color) => lightTheme
+            ? RelativeLuminance(color) + 0.05 <= limit
+            : RelativeLuminance(color) + 0.05 >= limit;
+
+        if (IsReadable(accent))
+            return accent;
+
+        // Find the smallest blend toward black or white that distinguishes the fill from the track.
+        int target = lightTheme ? 0 : 255;
+        const int Steps = 255;
+        Color Blend(int amount) => Color.FromArgb(BlendChannel(accent.R, amount),
+            BlendChannel(accent.G, amount), BlendChannel(accent.B, amount));
+        int BlendChannel(int channel, int amount) => (channel * (Steps - amount) + target * amount) / Steps;
+
+        int low = 1;
+        int high = Steps;
+        while (low < high)
+        {
+            int middle = (low + high) / 2;
+            if (IsReadable(Blend(middle)))
+                high = middle;
+            else
+                low = middle + 1;
+        }
+
+        return Blend(low);
+    }
+
+    private static double RelativeLuminance(Color color)
+    {
+        static double Linear(int channel)
+        {
+            double srgb = channel / 255.0;
+            return srgb <= 0.04045 ? srgb / 12.92 : Math.Pow((srgb + 0.055) / 1.055, 2.4);
+        }
+
+        return 0.2126 * Linear(color.R) + 0.7152 * Linear(color.G) + 0.0722 * Linear(color.B);
     }
 
     private static void DrawMeter(Graphics graphics, int size, string[] label, int top, int? load,

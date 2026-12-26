@@ -14,7 +14,7 @@ internal sealed class TaskbarContext : ApplicationContext
     private readonly NotifyIcon tray = new();
     private readonly MeterWindow window = new();
     private Icon? artwork;
-    private (int? Cpu, int? Gpu, bool LightTheme) shownIcon;
+    private (int? Cpu, int? Gpu, bool LightTheme, Color Accent) shownIcon;
     private readonly CancellationTokenSource shutdown = new();
     private readonly System.Windows.Forms.Timer refresh = new() { Interval = 500 };
     private readonly Task sensorWorker;
@@ -164,11 +164,12 @@ internal sealed class TaskbarContext : ApplicationContext
     private void UpdateTrayIcon(int? cpuLoad, int? gpuLoad)
     {
         bool lightTheme = TrayArtwork.UsesLightTheme();
-        var iconState = (cpuLoad, gpuLoad, lightTheme);
+        Color accent = TrayArtwork.GetAccentColor();
+        var iconState = (cpuLoad, gpuLoad, lightTheme, accent);
         if (artwork is not null && shownIcon == iconState)
             return;
 
-        Icon next = TrayArtwork.Create(cpuLoad, gpuLoad, lightTheme);
+        Icon next = TrayArtwork.Create(cpuLoad, gpuLoad, lightTheme, accent);
         tray.Icon = next;
         artwork?.Dispose();
         artwork = next;
