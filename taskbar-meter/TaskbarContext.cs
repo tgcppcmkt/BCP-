@@ -72,7 +72,7 @@ internal sealed class TaskbarContext : ApplicationContext
         if (exiting || disposed)
             return;
 
-        window.RefreshColorMode();
+        window.RefreshColorMode(shownIcon.Accent);
         menu.Invalidate(true);
     }
 
@@ -173,6 +173,8 @@ internal sealed class TaskbarContext : ApplicationContext
         tray.Icon = next;
         artwork?.Dispose();
         artwork = next;
+        if (shownIcon.Accent != accent)
+            window.RefreshAccentColor(accent);
         shownIcon = iconState;
     }
 

@@ -4,6 +4,8 @@ namespace TaskbarMeter;
 
 internal sealed class MeterWindow : Form
 {
+    private readonly Label cpuLabel = Cell("CPU");
+    private readonly Label gpuLabel = Cell("GPU");
     private readonly Label cpuLoad = ValueLabel("CPU 使用率");
     private readonly Label cpuTemp = ValueLabel("CPU 温度");
     private readonly Label gpuLoad = ValueLabel("GPU 使用率");
@@ -39,12 +41,12 @@ internal sealed class MeterWindow : Form
         grid.Controls.Add(Cell("温度"), 2, 0);
         grid.Controls.Add(Cell("最高温度"), 3, 0);
         grid.Controls.Add(Cell("最低温度"), 4, 0);
-        grid.Controls.Add(Cell("CPU"), 0, 1);
+        grid.Controls.Add(cpuLabel, 0, 1);
         grid.Controls.Add(cpuLoad, 1, 1);
         grid.Controls.Add(cpuTemp, 2, 1);
         grid.Controls.Add(cpuMax, 3, 1);
         grid.Controls.Add(cpuMin, 4, 1);
-        grid.Controls.Add(Cell("GPU"), 0, 2);
+        grid.Controls.Add(gpuLabel, 0, 2);
         grid.Controls.Add(gpuLoad, 1, 2);
         grid.Controls.Add(gpuTemp, 2, 2);
         grid.Controls.Add(gpuMax, 3, 2);
@@ -63,13 +65,14 @@ internal sealed class MeterWindow : Form
         RefreshColorMode();
     }
 
-    public void RefreshColorMode()
+    public void RefreshColorMode(Color accent = default)
     {
         bool dark = Application.IsDarkModeEnabled;
         Color linkColor = dark ? SystemColors.ControlText : Color.Empty;
         help.LinkColor = linkColor;
         help.ActiveLinkColor = linkColor;
         help.LinkBehavior = dark ? LinkBehavior.AlwaysUnderline : LinkBehavior.SystemDefault;
+        RefreshAccentColor(accent);
 
         // Update the title bar of a window that has already been opened.
         if (IsHandleCreated && OperatingSystem.IsWindowsVersionAtLeast(10, 0, 22000))
@@ -82,6 +85,13 @@ internal sealed class MeterWindow : Form
         }
 
         Invalidate(true);
+    }
+
+    public void RefreshAccentColor(Color accent)
+    {
+        Color labelColor = TrayArtwork.GetReadableTextAccent(accent, cpuLabel.BackColor);
+        cpuLabel.ForeColor = labelColor;
+        gpuLabel.ForeColor = labelColor;
     }
 
     private static Label Cell(string text) => new()

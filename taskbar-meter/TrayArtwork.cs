@@ -60,7 +60,7 @@ internal static class TrayArtwork
         {
             using var background = new SolidBrush(lightTheme ? Color.FromArgb(245, 247, 250) : Color.FromArgb(24, 29, 38));
             Color trackColor = lightTheme ? Color.FromArgb(128, 142, 162) : Color.FromArgb(96, 112, 134);
-            Color readableAccent = accent.IsEmpty ? Color.Empty : AdjustAccent(accent, trackColor, lightTheme);
+            Color readableAccent = accent.IsEmpty ? Color.Empty : AdjustAccent(accent, trackColor, lightTheme, minimumContrast: 3);
             using var cpu = new SolidBrush(readableAccent.IsEmpty
                 ? (lightTheme ? Color.FromArgb(0, 65, 102) : Color.FromArgb(118, 226, 255))
                 : readableAccent);
@@ -90,20 +90,34 @@ internal static class TrayArtwork
         }
     }
 
-    private static Color AdjustAccent(Color accent, Color track, bool lightTheme)
+    public static Color GetReadableTextAccent(Color accent, Color background)
     {
-        const double MinimumContrast = 3;
-        double trackLuminance = RelativeLuminance(track) + 0.05;
-        double limit = lightTheme ? trackLuminance / MinimumContrast : trackLuminance * MinimumContrast;
-        bool IsReadable(Color color) => lightTheme
+        if (accent.IsEmpty)
+            return Color.Empty;
+
+        const double MinimumContrast = 4.5;
+        double surface = RelativeLuminance(background) + 0.05;
+        double text = RelativeLuminance(accent) + 0.05;
+        if (Math.Max(surface, text) / Math.Min(surface, text) >= MinimumContrast)
+            return accent;
+
+        bool darken = surface / 0.05 >= 1.05 / surface;
+        return AdjustAccent(accent, background, darken, MinimumContrast);
+    }
+
+    private static Color AdjustAccent(Color accent, Color background, bool darken, double minimumContrast)
+    {
+        double backgroundLuminance = RelativeLuminance(background) + 0.05;
+        double limit = darken ? backgroundLuminance / minimumContrast : backgroundLuminance * minimumContrast;
+        bool IsReadable(Color color) => darken
             ? RelativeLuminance(color) + 0.05 <= limit
             : RelativeLuminance(color) + 0.05 >= limit;
 
         if (IsReadable(accent))
             return accent;
 
-        // Find the smallest blend toward black or white that distinguishes the fill from the track.
-        int target = lightTheme ? 0 : 255;
+        // Find the smallest blend toward black or white that meets the requested contrast.
+        int target = darken ? 0 : 255;
         const int Steps = 255;
         Color Blend(int amount) => Color.FromArgb(BlendChannel(accent.R, amount),
             BlendChannel(accent.G, amount), BlendChannel(accent.B, amount));
