@@ -1,7 +1,9 @@
+using Microsoft.Win32;
 using System;
 using System.Drawing;
 using System.Drawing.Imaging;
 using System.Runtime.InteropServices;
+using System.Security;
 using System.Windows.Forms;
 
 namespace TaskbarMeter;
@@ -15,17 +17,34 @@ internal static class TrayArtwork
     private static readonly string[] CpuLabel = ["01111", "11000", "11000", "11000", "11000", "01111"];
     private static readonly string[] GpuLabel = ["01111", "11000", "11000", "11011", "11001", "01111"];
 
-    public static Icon Create(int? cpuLoad, int? gpuLoad)
+    public static bool UsesLightTheme()
+    {
+        if (SystemInformation.HighContrast)
+            return false;
+
+        try
+        {
+            // The taskbar follows the Windows mode, which can differ from the app mode.
+            const string Personalize = @"HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize";
+            return Registry.GetValue(Personalize, "SystemUsesLightTheme", 0) is 1;
+        }
+        catch (Exception ex) when (ex is SecurityException or UnauthorizedAccessException or IOException)
+        {
+            return false;
+        }
+    }
+
+    public static Icon Create(int? cpuLoad, int? gpuLoad, bool lightTheme)
     {
         int size = Math.Max(GridSize, SystemInformation.SmallIconSize.Width);
         using var bitmap = new Bitmap(size, size, PixelFormat.Format32bppArgb);
         using (var graphics = Graphics.FromImage(bitmap))
         {
-            using var background = new SolidBrush(Color.FromArgb(24, 29, 38));
-            using var cpu = new SolidBrush(Color.FromArgb(118, 226, 255));
-            using var gpu = new SolidBrush(Color.FromArgb(213, 245, 146));
-            using var track = new SolidBrush(Color.FromArgb(96, 112, 134));
-            using var unavailable = new SolidBrush(Color.FromArgb(181, 190, 204));
+            using var background = new SolidBrush(lightTheme ? Color.FromArgb(245, 247, 250) : Color.FromArgb(24, 29, 38));
+            using var cpu = new SolidBrush(lightTheme ? Color.FromArgb(0, 65, 102) : Color.FromArgb(118, 226, 255));
+            using var gpu = new SolidBrush(lightTheme ? Color.FromArgb(40, 73, 25) : Color.FromArgb(213, 245, 146));
+            using var track = new SolidBrush(lightTheme ? Color.FromArgb(128, 142, 162) : Color.FromArgb(96, 112, 134));
+            using var unavailable = new SolidBrush(lightTheme ? Color.FromArgb(78, 90, 107) : Color.FromArgb(181, 190, 204));
 
             Fill(graphics, background, size, 2, 0, 12, 16);
             Fill(graphics, background, size, 1, 1, 14, 14);

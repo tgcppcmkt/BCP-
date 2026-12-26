@@ -14,7 +14,7 @@ internal sealed class TaskbarContext : ApplicationContext
     private readonly NotifyIcon tray = new();
     private readonly MeterWindow window = new();
     private Icon? artwork;
-    private (int? Cpu, int? Gpu) shownLoads;
+    private (int? Cpu, int? Gpu, bool LightTheme) shownIcon;
     private readonly CancellationTokenSource shutdown = new();
     private readonly System.Windows.Forms.Timer refresh = new() { Interval = 500 };
     private readonly Task sensorWorker;
@@ -54,6 +54,8 @@ internal sealed class TaskbarContext : ApplicationContext
             TemperatureSnapshot? snapshot = Volatile.Read(ref latest);
             if (snapshot is not null && !ReferenceEquals(snapshot, shownSnapshot))
                 ShowSnapshot(snapshot);
+            else
+                UpdateTrayIcon(shownIcon.Cpu, shownIcon.Gpu);
             RefreshColorMode();
         };
         sensorWorker = Task.Run(() => ReadSensors(shutdown.Token));
@@ -148,14 +150,7 @@ internal sealed class TaskbarContext : ApplicationContext
     private void UpdateDisplay(Reading cpu, Reading? gpu, string? cpuHint, string? cpuSource, string? cpuRangeSource = null)
     {
         var loads = (Cpu: Round(cpu.Load), Gpu: Round(gpu?.Load));
-        if (artwork is null || shownLoads != loads)
-        {
-            Icon next = TrayArtwork.Create(loads.Cpu, loads.Gpu);
-            tray.Icon = next;
-            artwork?.Dispose();
-            artwork = next;
-            shownLoads = loads;
-        }
+        UpdateTrayIcon(loads.Cpu, loads.Gpu);
 
         string cpuLoad = Format(loads.Cpu, "%");
         string gpuLoad = Format(loads.Gpu, "%");
@@ -164,6 +159,20 @@ internal sealed class TaskbarContext : ApplicationContext
         string source = cpuSource is null ? "" : $"（{cpuSource}）";
         tray.Text = $"{Title}\nCPU  {cpuLoad}  {cpuTemp}{source}\nGPU  {gpuLoad}  {gpuTemp}";
         window.SetReadings(cpuLoad, cpuTemp, gpuLoad, gpuTemp, cpuHint, cpuSource ?? cpuRangeSource);
+    }
+
+    private void UpdateTrayIcon(int? cpuLoad, int? gpuLoad)
+    {
+        bool lightTheme = TrayArtwork.UsesLightTheme();
+        var iconState = (cpuLoad, gpuLoad, lightTheme);
+        if (artwork is not null && shownIcon == iconState)
+            return;
+
+        Icon next = TrayArtwork.Create(cpuLoad, gpuLoad, lightTheme);
+        tray.Icon = next;
+        artwork?.Dispose();
+        artwork = next;
+        shownIcon = iconState;
     }
 
     private static (string Maximum, string Minimum) FormatRange(TemperatureRange range) =>
