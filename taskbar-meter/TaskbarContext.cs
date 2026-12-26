@@ -19,8 +19,8 @@ internal sealed class TaskbarContext : ApplicationContext
     private readonly System.Windows.Forms.Timer refresh = new() { Interval = 500 };
     private readonly Task sensorWorker;
 
-    private Snapshot? latest;
-    private Snapshot? shownSnapshot;
+    private TemperatureSnapshot? latest;
+    private TemperatureSnapshot? shownSnapshot;
     private IReadOnlyList<GpuReading> knownGpus = [];
     private string? selectedGpuId;
     private bool exiting;
@@ -51,7 +51,7 @@ internal sealed class TaskbarContext : ApplicationContext
 
         refresh.Tick += (_, _) =>
         {
-            Snapshot? snapshot = Volatile.Read(ref latest);
+            TemperatureSnapshot? snapshot = Volatile.Read(ref latest);
             if (snapshot is not null && !ReferenceEquals(snapshot, shownSnapshot))
                 ShowSnapshot(snapshot);
         };
@@ -63,11 +63,12 @@ internal sealed class TaskbarContext : ApplicationContext
     {
         using var reader = new SensorReader();
         using var interval = new PeriodicTimer(TimeSpan.FromSeconds(1));
+        var history = new TemperatureHistory();
         try
         {
             while (!cancellationToken.IsCancellationRequested)
             {
-                Volatile.Write(ref latest, reader.Sample());
+                Volatile.Write(ref latest, history.Include(reader.Sample()));
                 if (!await interval.WaitForNextTickAsync(cancellationToken))
                     break;
             }
@@ -77,14 +78,17 @@ internal sealed class TaskbarContext : ApplicationContext
         }
     }
 
-    private void ShowSnapshot(Snapshot snapshot)
+    private void ShowSnapshot(TemperatureSnapshot sample)
     {
-        shownSnapshot = snapshot;
+        shownSnapshot = sample;
+        Snapshot snapshot = sample.Readings;
         GpuReading? gpu = snapshot.Gpus.FirstOrDefault(item => item.Id == selectedGpuId)
             ?? snapshot.Gpus.FirstOrDefault(item => item.IsDiscrete)
             ?? snapshot.Gpus.FirstOrDefault();
 
-        UpdateDisplay(snapshot.Cpu, gpu?.Values, snapshot.CpuTemperatureHint, snapshot.CpuTemperatureSource);
+        UpdateDisplay(snapshot.Cpu, gpu?.Values, snapshot.CpuTemperatureHint, snapshot.CpuTemperatureSource, sample.CpuSource);
+        TemperatureRange gpuRange = gpu is null ? default : sample.GpuRanges.GetValueOrDefault(gpu.Id);
+        window.SetTemperatureExtrema(FormatRange(sample.CpuRange), FormatRange(gpuRange));
 
         gpuName.Visible = gpu is not null;
         if (gpu is not null)
@@ -126,7 +130,7 @@ internal sealed class TaskbarContext : ApplicationContext
         gpuSelector.DropDownItems.Add(option);
     }
 
-    private void UpdateDisplay(Reading cpu, Reading? gpu, string? cpuHint, string? cpuSource)
+    private void UpdateDisplay(Reading cpu, Reading? gpu, string? cpuHint, string? cpuSource, string? cpuRangeSource = null)
     {
         var loads = (Cpu: Round(cpu.Load), Gpu: Round(gpu?.Load));
         if (artwork is null || shownLoads != loads)
@@ -144,8 +148,11 @@ internal sealed class TaskbarContext : ApplicationContext
         string gpuTemp = Format(Round(gpu?.Temperature), "°C");
         string source = cpuSource is null ? "" : $"（{cpuSource}）";
         tray.Text = $"{Title}\nCPU  {cpuLoad}  {cpuTemp}{source}\nGPU  {gpuLoad}  {gpuTemp}";
-        window.SetReadings(cpuLoad, cpuTemp, gpuLoad, gpuTemp, cpuHint, cpuSource);
+        window.SetReadings(cpuLoad, cpuTemp, gpuLoad, gpuTemp, cpuHint, cpuSource ?? cpuRangeSource);
     }
+
+    private static (string Maximum, string Minimum) FormatRange(TemperatureRange range) =>
+        (Format(Round(range.Maximum), "°C"), Format(Round(range.Minimum), "°C"));
 
     private static string Format(int? value, string unit) => value.HasValue ? $"{value} {unit}" : "—";
 
