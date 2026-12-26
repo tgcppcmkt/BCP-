@@ -8,9 +8,7 @@ internal static class Program
     private static void Main(string[] args)
     {
         ApplicationConfiguration.Initialize();
-        Application.SetColorMode(SystemColorMode.System);
-        if (Application.IsDarkModeEnabled)
-            ToolStripManager.RenderMode = ToolStripManagerRenderMode.System;
+        ApplyColorMode(Application.SystemColorMode);
 
         Mutex instance;
         try
@@ -49,6 +47,14 @@ internal static class Program
                 instance.ReleaseMutex();
             }
         }
+    }
+
+    internal static void ApplyColorMode(SystemColorMode mode)
+    {
+        Application.SetColorMode(mode);
+        ToolStripManager.RenderMode = Application.IsDarkModeEnabled
+            ? ToolStripManagerRenderMode.System
+            : ToolStripManagerRenderMode.Professional;
     }
 
     private static void ShowAlreadyRunning() =>

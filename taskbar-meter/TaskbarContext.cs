@@ -54,9 +54,24 @@ internal sealed class TaskbarContext : ApplicationContext
             TemperatureSnapshot? snapshot = Volatile.Read(ref latest);
             if (snapshot is not null && !ReferenceEquals(snapshot, shownSnapshot))
                 ShowSnapshot(snapshot);
+            RefreshColorMode();
         };
         sensorWorker = Task.Run(() => ReadSensors(shutdown.Token));
         refresh.Start();
+    }
+
+    private void RefreshColorMode()
+    {
+        SystemColorMode mode = Application.SystemColorMode;
+        if (mode == Application.ColorMode)
+            return;
+
+        Program.ApplyColorMode(mode);
+        if (exiting || disposed)
+            return;
+
+        window.RefreshColorMode();
+        menu.Invalidate(true);
     }
 
     private async Task ReadSensors(CancellationToken cancellationToken)

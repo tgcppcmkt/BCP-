@@ -1,3 +1,5 @@
+using System.Runtime.InteropServices;
+
 namespace TaskbarMeter;
 
 internal sealed class MeterWindow : Form
@@ -48,12 +50,6 @@ internal sealed class MeterWindow : Form
         grid.Controls.Add(gpuMax, 3, 2);
         grid.Controls.Add(gpuMin, 4, 2);
         help.Margin = new Padding(4, 6, 4, 2);
-        if (Application.IsDarkModeEnabled)
-        {
-            help.LinkColor = SystemColors.ControlText;
-            help.ActiveLinkColor = SystemColors.ControlText;
-            help.LinkBehavior = LinkBehavior.AlwaysUnderline;
-        }
         help.LinkClicked += (_, _) =>
         {
             if (hint is not null)
@@ -64,6 +60,28 @@ internal sealed class MeterWindow : Form
         grid.Controls.Add(help, 0, 4);
         grid.SetColumnSpan(help, grid.ColumnCount);
         Controls.Add(grid);
+        RefreshColorMode();
+    }
+
+    public void RefreshColorMode()
+    {
+        bool dark = Application.IsDarkModeEnabled;
+        Color linkColor = dark ? SystemColors.ControlText : Color.Empty;
+        help.LinkColor = linkColor;
+        help.ActiveLinkColor = linkColor;
+        help.LinkBehavior = dark ? LinkBehavior.AlwaysUnderline : LinkBehavior.SystemDefault;
+
+        // Update the title bar of a window that has already been opened.
+        if (IsHandleCreated && OperatingSystem.IsWindowsVersionAtLeast(10, 0, 22000))
+        {
+            const int UseImmersiveDarkMode = 20;
+            const uint InvalidateFrame = 0x0401; // RDW_FRAME | RDW_INVALIDATE
+            int enabled = dark ? 1 : 0;
+            if (DwmSetWindowAttribute(Handle, UseImmersiveDarkMode, in enabled, sizeof(int)) >= 0)
+                RedrawWindow(Handle, IntPtr.Zero, IntPtr.Zero, InvalidateFrame);
+        }
+
+        Invalidate(true);
     }
 
     private static Label Cell(string text) => new()
@@ -119,4 +137,11 @@ internal sealed class MeterWindow : Form
         }
         base.OnFormClosing(e);
     }
+
+    [DllImport("dwmapi.dll", ExactSpelling = true)]
+    private static extern int DwmSetWindowAttribute(IntPtr window, int attribute, in int value, uint valueSize);
+
+    [DllImport("user32.dll", ExactSpelling = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool RedrawWindow(IntPtr window, IntPtr updateRectangle, IntPtr updateRegion, uint flags);
 }
