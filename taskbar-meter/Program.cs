@@ -8,6 +8,10 @@ internal static class Program
     private static void Main(string[] args)
     {
         ApplicationConfiguration.Initialize();
+        Application.SetColorMode(SystemColorMode.System);
+        if (Application.IsDarkModeEnabled)
+            ToolStripManager.RenderMode = ToolStripManagerRenderMode.System;
+
         Mutex instance;
         try
         {

@@ -48,6 +48,12 @@ internal sealed class MeterWindow : Form
         grid.Controls.Add(gpuMax, 3, 2);
         grid.Controls.Add(gpuMin, 4, 2);
         help.Margin = new Padding(4, 6, 4, 2);
+        if (Application.IsDarkModeEnabled)
+        {
+            help.LinkColor = SystemColors.ControlText;
+            help.ActiveLinkColor = SystemColors.ControlText;
+            help.LinkBehavior = LinkBehavior.AlwaysUnderline;
+        }
         help.LinkClicked += (_, _) =>
         {
             if (hint is not null)
